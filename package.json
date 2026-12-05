@@ -7,13 +7,13 @@
     "test": "test"
   },
   "scripts": {
-    "test": "node test/privacy.test.mjs && node test/llm.test.mjs",
+    "test": "node test/privacy.test.mjs && node test/flow.test.mjs && node test/llm.test.mjs",
     "deploy": "wrangler deploy",
     "dev": "wrangler dev"
   },
   "keywords": [],
   "author": "",
-  "license": "ISC",
+  "license": "AGPL-3.0-only",
   "devDependencies": {
     "esbuild": "^0.28.2",
     "wrangler": "^4.171.0",
