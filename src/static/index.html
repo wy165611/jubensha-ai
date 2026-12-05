@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1">
+<meta name="theme-color" content="#120e0a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>AI 剧本杀 · 与 AI 同桌推理</title>
+<link rel="preconnect" href="https://fonts.loli.net">
+<link rel="stylesheet" href="https://fonts.loli.net/css2?family=Noto+Serif+SC:wght@400;600;900&display=swap" media="print" onload="this.media='all'">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body data-theme="home">
+<div id="bg"><div class="bg-glow"></div><div class="bg-grain"></div><div id="snow"></div></div>
+
+<!-- HOME -->
+<section id="v-home" class="view">
+  <header class="hero">
+    <div class="seal">案</div>
+    <h1>AI 剧本杀</h1>
+    <p class="sub">与 AI 同桌 · 一人亦可开本</p>
+  </header>
+  <div class="join-box glass">
+    <input id="join-code" maxlength="5" placeholder="输入房间号" autocomplete="off" autocapitalize="characters">
+    <button id="join-btn" class="btn gold">加入房间</button>
+  </div>
+  <h2 class="section-title"><span>剧本库</span></h2>
+  <div id="script-list" class="script-list"></div>
+  <footer class="foot">每位 AI 玩家只读得到自己的剧本 · 主持人由 AI 担任</footer>
+</section>
+
+<!-- LOBBY -->
+<section id="v-lobby" class="view">
+  <div class="topline"><a href="/" class="back">‹ 剧本库</a><span id="lobby-model" class="model-chip"></span></div>
+  <div class="lobby-head">
+    <div class="theme-tag" id="lobby-theme"></div>
+    <h1 id="lobby-title" class="title-xl"></h1>
+    <p id="lobby-premise" class="premise"></p>
+  </div>
+  <div class="code-card glass">
+    <div class="code-label">房间号</div>
+    <div id="lobby-code" class="code"></div>
+    <div class="code-actions">
+      <button id="copy-link" class="btn ghost sm">复制邀请链接</button>
+      <button id="share-link" class="btn ghost sm">分享</button>
+    </div>
+  </div>
+  <div id="join-form" class="glass join-form hidden">
+    <input id="nick" maxlength="12" placeholder="你的昵称">
+    <button id="nick-btn" class="btn gold">入座</button>
+  </div>
+  <h3 class="section-title"><span>座位</span></h3>
+  <div id="seats" class="seats"></div>
+  <div id="host-panel" class="glass host-panel hidden">
+    <details>
+      <summary>高级：使用魔搭（ModelScope）模型</summary>
+      <p class="hint">粘贴你的魔搭 API-Inference 令牌，AI 玩家将改用更强的模型。令牌只保存在本房间的服务器端，不会发给其他玩家。</p>
+      <input id="ms-token" type="password" placeholder="ms-xxxxxxxx" autocomplete="off">
+      <input id="ms-model" placeholder="模型 ID（默认 Qwen/Qwen3-235B-A22B-Instruct-2507）" autocomplete="off">
+      <button id="ms-save" class="btn ghost sm">保存模型设置</button>
+    </details>
+    <button id="start-btn" class="btn gold big">开始游戏</button>
+    <p class="hint center" id="start-hint"></p>
+  </div>
+  <p id="wait-host" class="hint center hidden">等待房主开始游戏…</p>
+</section>
+
+<!-- DRAW -->
+<section id="v-draw" class="view">
+  <div class="draw-head">
+    <div class="theme-tag" id="draw-theme"></div>
+    <h1 class="title-xl">抽取身份卡</h1>
+    <p class="premise" id="draw-hint">点击卡背，翻开你的身份</p>
+  </div>
+  <div id="draw-stage" class="draw-stage"></div>
+  <div id="draw-status" class="hint center"></div>
+</section>
+
+<!-- GAME -->
+<section id="v-game" class="view">
+  <header class="g-top">
+    <div class="g-row">
+      <div class="g-title"><span id="g-script"></span><span class="g-code" id="g-code"></span></div>
+      <div class="g-timer" id="g-timer">--:--</div>
+    </div>
+    <div class="g-row">
+      <div class="phase-chip" id="g-phase"></div>
+      <div class="g-actions">
+        <button id="force-btn" class="btn ghost xs hidden" title="房主强制推进">推进 ›</button>
+        <button id="ready-btn" class="btn gold xs">准备好了</button>
+      </div>
+    </div>
+    <div class="progress" id="g-progress"></div>
+  </header>
+  <main class="g-main">
+    <div class="pane" id="p-script"></div>
+    <div class="pane" id="p-chat">
+      <div class="chat-scroll" id="chat-list"></div>
+      <div class="typing" id="chat-typing"></div>
+    </div>
+    <div class="pane" id="p-pm">
+      <div id="pm-list" class="pm-list"></div>
+      <div id="pm-thread" class="pm-thread hidden">
+        <div class="pm-head"><button class="btn ghost xs" id="pm-back">‹ 返回</button><span id="pm-title"></span></div>
+        <div class="chat-scroll" id="pm-msgs"></div>
+        <div class="typing" id="pm-typing"></div>
+      </div>
+    </div>
+    <div class="pane" id="p-clues"></div>
+    <div class="pane" id="p-people"></div>
+    <div class="pane" id="p-vote"></div>
+  </main>
+  <div class="composer" id="composer">
+    <input id="msg" placeholder="发言…（@DM 可向主持人提问）" maxlength="300" autocomplete="off" enterkeyhint="send">
+    <button id="send" class="btn gold send">发送</button>
+  </div>
+  <nav class="tabs" id="tabs">
+    <button data-tab="script"><i>卷</i><span>剧本</span></button>
+    <button data-tab="chat"><i>议</i><span>公聊</span><b class="dot"></b></button>
+    <button data-tab="pm"><i>密</i><span>私聊</span><b class="dot"></b></button>
+    <button data-tab="clues"><i>证</i><span>线索</span><b class="dot"></b></button>
+    <button data-tab="people"><i>人</i><span>角色</span></button>
+    <button data-tab="vote" class="hidden"><i>判</i><span>投票</span></button>
+  </nav>
+</section>
+
+<!-- REVEAL -->
+<section id="v-reveal" class="view">
+  <div class="reveal-wrap" id="reveal"></div>
+</section>
+
+<div id="phase-banner"><div class="pb-inner"><div class="pb-small" id="pb-small"></div><div class="pb-big" id="pb-big"></div></div></div>
+<div id="modal" class="modal hidden"><div class="modal-card" id="modal-card"></div></div>
+<div id="toast"></div>
+<script src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,23 @@
+{
+  "name": "jubensha-ai",
+  "version": "1.0.0",
+  "description": "AI 剧本杀：真人与 AI 同桌的线上多人剧本杀（Cloudflare Workers + Durable Objects + Workers AI）",
+  "main": "index.js",
+  "directories": {
+    "test": "test"
+  },
+  "scripts": {
+    "test": "node test/privacy.test.mjs",
+    "deploy": "wrangler deploy",
+    "dev": "wrangler dev"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "wrangler": "^4.171.0",
+    "ws": "^8.23.1"
+  },
+  "type": "module"
+}

@@ -1,0 +1,411 @@
+(() => {
+'use strict';
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const paras = (t) => String(t || '').split(/\n+/).filter(x => x.trim()).map(x => `<p>${esc(x)}</p>`).join('');
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const GLYPH = { shenfu: '宅', wusuo: '雾', xueye: '雪' };
+
+let S = null, scripts = [], ws = null, code = null, token = null, tab = 'script', pmWith = null;
+let clockSkew = 0, lastPhase = null, renderedChat = new Set(), renderedPm = new Set(), reconnectDelay = 800, typingSeats = [];
+let seenPublicCount = 0, seenPm = {}, seenClues = 0, voteSel = null, drawnAnim = null, revealDone = false, pingT = null;
+
+// ---------- utils ----------
+function toast(t) { const el = $('#toast'); el.textContent = t; el.classList.add('show'); clearTimeout(el._t); el._t = setTimeout(() => el.classList.remove('show'), 2400); }
+function hash(s) { let h = 0; for (const c of String(s)) h = (h * 31 + c.charCodeAt(0)) | 0; return Math.abs(h); }
+function avatar(name, opts = {}) {
+  const n = name || '?';
+  const h = hash(n), hue = h % 360, hue2 = (hue + 40) % 360;
+  const ch = n.length >= 2 ? n[n.length - 1] : n[0];
+  const theme = document.body.dataset.theme;
+  const sat = theme === 'xueye' ? 45 : 40, lig = theme === 'xueye' ? 38 : 30;
+  const id = 'g' + h + (opts.k || '');
+  const svg = `<svg viewBox="0 0 64 64"><defs><linearGradient id="${id}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="hsl(${hue},${sat}%,${lig + 18}%)"/><stop offset="1" stop-color="hsl(${hue2},${sat}%,${lig - 8}%)"/></linearGradient></defs><rect width="64" height="64" fill="url(#${id})"/><circle cx="32" cy="32" r="29" fill="none" stroke="rgba(241,215,154,.55)" stroke-width="1.5"/><text x="32" y="42" text-anchor="middle" font-size="28" font-weight="900" fill="#fff8e8" font-family="Noto Serif SC,Songti SC,serif">${esc(ch)}</text></svg>`;
+  return `<span class="av ${opts.size || ''}">${svg}${opts.ai ? '<b class="ai">AI</b>' : ''}${opts.off ? '<b class="off"></b>' : ''}</span>`;
+}
+const dmAvatar = () => `<span class="av sm"><svg viewBox="0 0 64 64"><rect width="64" height="64" fill="#2a1f14"/><circle cx="32" cy="32" r="29" fill="none" stroke="#d2ad66" stroke-width="2"/><text x="32" y="42" text-anchor="middle" font-size="26" font-weight="900" fill="#d2ad66">主</text></svg></span>`;
+function show(view) { $$('.view').forEach(v => v.classList.toggle('active', v.id === 'v-' + view)); }
+function setTheme(id) { document.body.dataset.theme = id || 'home'; if (id === 'xueye') makeSnow(); }
+function makeSnow() { const s = $('#snow'); if (s.childElementCount) return; for (let i = 0; i < 40; i++) { const f = document.createElement('i'); f.className = 'flake'; const sz = 2 + Math.random() * 4; f.style.cssText = `left:${Math.random() * 100}%;width:${sz}px;height:${sz}px;opacity:${.3 + Math.random() * .6};animation-duration:${8 + Math.random() * 12}s;animation-delay:${-Math.random() * 20}s`; s.appendChild(f); } }
+function charById(id) { return S && S.script.characters.find(c => c.id === id); }
+function playerBySeat(seat) { return S.players.find(p => p.seat === seat); }
+function nameOfSeat(seat) { if (seat === -1) return '主持人'; const p = playerBySeat(seat); return p ? p.name : '?'; }
+function api(path, body) { return fetch(path, body ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {}).then(r => r.json()); }
+
+// ---------- home ----------
+async function home() {
+  setTheme('home'); show('home');
+  try { scripts = await api('/api/scripts'); } catch { toast('加载剧本失败'); }
+  $('#script-list').innerHTML = scripts.map((s, i) => `
+    <div class="s-card" data-id="${s.id}" style="animation:deal .6s ${i * .12}s both">
+      <div class="art"></div><div class="glyph">${GLYPH[s.id] || '案'}</div>
+      <span class="players">${s.players} 人本 · ${esc(s.duration)}</span>
+      <h3>${esc(s.title)}</h3>
+      <div class="theme">${esc(s.theme)}</div>
+      <p>${esc(s.premise)}</p>
+      <div class="go">开 本 ›</div>
+    </div>`).join('');
+  $$('.s-card').forEach(el => el.onclick = () => openCreate(scripts.find(s => s.id === el.dataset.id)));
+}
+function openCreate(s) {
+  let humans = 1, fast = false;
+  const card = $('#modal-card');
+  const draw = () => {
+    card.innerHTML = `
+      <div class="theme-tag">${esc(s.theme)} · ${s.players}人</div>
+      <h2 style="margin-top:10px">${esc(s.title)}</h2>
+      <p class="hint">${esc(s.premise)}</p>
+      <div class="stepper"><div><b>真人玩家</b><div class="hint">其余座位由 AI 扮演</div></div>
+        <div class="ctl"><button id="h-dec">−</button><span class="num">${humans}</span><button id="h-inc">+</button></div></div>
+      <div class="seatbar">${Array.from({ length: s.players }, (_, i) => `<i class="${i < humans ? 'h' : 'a'}">${i < humans ? '真人' : 'AI'}</i>`).join('')}</div>
+      <p class="hint">${humans} 位真人 + ${s.players - humans} 位 AI 玩家 · AI 主持人</p>
+      <div class="toggle"><div><b>快速模式</b><div class="hint">缩短每个阶段的时间，适合试玩</div></div><button class="switch ${fast ? 'on' : ''}" id="fast-sw"></button></div>
+      <button class="btn gold big" id="create-go" style="margin-top:14px">创建房间</button>
+      <button class="btn ghost big" id="create-cancel" style="margin-top:10px">取消</button>`;
+    $('#h-dec').onclick = () => { humans = Math.max(1, humans - 1); draw(); };
+    $('#h-inc').onclick = () => { humans = Math.min(s.players, humans + 1); draw(); };
+    $('#fast-sw').onclick = () => { fast = !fast; draw(); };
+    $('#create-cancel').onclick = closeModal;
+    $('#create-go').onclick = async (e) => {
+      e.target.disabled = true; e.target.textContent = '创建中…';
+      const r = await api('/api/rooms', { scriptId: s.id, humans, fast }).catch(() => null);
+      if (!r || !r.ok) { toast((r && r.error) || '创建失败'); e.target.disabled = false; return; }
+      closeModal(); location.href = '/?room=' + r.code;
+    };
+  };
+  draw(); $('#modal').classList.remove('hidden');
+}
+function closeModal() { $('#modal').classList.add('hidden'); }
+$('#modal').addEventListener('click', e => { if (e.target.id === 'modal') closeModal(); });
+$('#join-btn').onclick = () => { const c = $('#join-code').value.trim().toUpperCase(); if (c.length === 5) location.href = '/?room=' + c; else toast('请输入 5 位房间号'); };
+$('#join-code').addEventListener('keydown', e => { if (e.key === 'Enter') $('#join-btn').click(); });
+
+// ---------- room connection ----------
+function connect() {
+  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  ws = new WebSocket(`${proto}//${location.host}/ws/${code}${token ? '?token=' + token : ''}`);
+  ws.onopen = () => { reconnectDelay = 800; clearInterval(pingT); pingT = setInterval(() => send({ t: 'ping' }), 25000); };
+  ws.onmessage = (ev) => {
+    const m = JSON.parse(ev.data);
+    if (m.t === 'state') { const first = !S; S = m.s; clockSkew = S.now - Date.now(); if (first) setTheme(S.script.id); render(); }
+    else if (m.t === 'welcome') { token = m.token; localStorage.setItem('jbs:' + code, token); }
+    else if (m.t === 'typing') { typingSeats = m.seats; renderTyping(); }
+    else if (m.t === 'error') toast(m.msg);
+    else if (m.t === 'drawn') drawnAnim = m.charId;
+    else if (m.t === 'searchResult') onSearchResult(m);
+    else if (m.t === 'phase') { /* banner handled in render */ }
+  };
+  ws.onclose = () => { clearInterval(pingT); setTimeout(connect, reconnectDelay); reconnectDelay = Math.min(reconnectDelay * 1.6, 8000); };
+}
+function send(o) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); else toast('连接中，请稍候…'); }
+
+async function room(c) {
+  code = c; token = localStorage.getItem('jbs:' + code);
+  const info = await api('/api/rooms/' + code).catch(() => null);
+  if (!info || !info.ok) { show('home'); await home(); toast('房间不存在或已过期'); return; }
+  setTheme(info.scriptId);
+  connect();
+}
+
+// ---------- render ----------
+function render() {
+  if (!S) return;
+  if (S.phase !== lastPhase) {
+    const prev = lastPhase; lastPhase = S.phase;
+    if (prev && !['lobby'].includes(S.phase)) banner(S.phase);
+    if (['act1', 'act2'].includes(S.phase)) setTab('script');
+    else if (['intro', 'discuss1', 'discuss2'].includes(S.phase)) setTab('chat');
+    else if (['search1', 'search2'].includes(S.phase)) setTab('clues');
+    else if (S.phase === 'vote') setTab('vote');
+  }
+  if (S.phase === 'lobby') return renderLobby();
+  if (S.phase === 'draw') return renderDraw();
+  if (S.phase === 'reveal' && !window._viewChat) return renderReveal();
+  renderGame();
+}
+function banner(phase) {
+  const idx = S.phases.findIndex(p => p.id === phase);
+  const b = $('#phase-banner');
+  $('#pb-small').textContent = phase === 'reveal' ? '真 相' : `第 ${idx} 阶段`;
+  $('#pb-big').textContent = S.phaseLabel;
+  b.classList.remove('show'); void b.offsetWidth; b.classList.add('show');
+  if (navigator.vibrate) navigator.vibrate(30);
+}
+
+function renderLobby() {
+  show('lobby');
+  const s = S.script;
+  $('#lobby-theme').textContent = `${s.theme} · ${s.players}人本`;
+  $('#lobby-title').textContent = s.title;
+  $('#lobby-premise').textContent = s.premise;
+  $('#lobby-code').textContent = S.code;
+  $('#lobby-model').textContent = 'AI 模型：' + S.model;
+  const humans = S.players.filter(p => !p.isAI);
+  $('#join-form').classList.toggle('hidden', !!S.me || humans.length >= S.humans);
+  let html = '';
+  for (let i = 0; i < s.players; i++) {
+    if (i < S.humans) {
+      const p = humans[i];
+      html += p ? `<div class="seat">${p.isHost ? '<span class="host">房主</span>' : ''}${avatar(p.nick, { size: 'lg', off: !p.connected })}<div class="nm">${esc(p.nick)}${S.me && S.me.seat === p.seat ? '（我）' : ''}</div><div class="tag">真人</div></div>`
+        : `<div class="seat empty"><span class="av lg" style="border:1px dashed var(--line);border-radius:50%;display:inline-grid;place-items:center;color:var(--muted)">＋</span><div class="nm">等待加入</div><div class="tag">真人座位</div></div>`;
+    } else html += `<div class="seat ai"><span class="av lg" style="display:inline-grid;place-items:center;border-radius:50%;background:#1d2638;color:#9fc3ff;font:700 16px var(--sans)">AI</span><div class="nm">AI 玩家</div><div class="tag">自动入座</div></div>`;
+  }
+  $('#seats').innerHTML = html;
+  const isHost = S.me && S.me.isHost;
+  $('#host-panel').classList.toggle('hidden', !isHost);
+  $('#wait-host').classList.toggle('hidden', !S.me || isHost);
+  const missing = S.humans - humans.length;
+  $('#start-hint').textContent = missing > 0 ? `还有 ${missing} 个真人座位空着；现在开始的话，空位将由 AI 补上。` : '人齐了，可以开始。';
+}
+$('#nick-btn').onclick = () => { const n = $('#nick').value.trim(); if (!n) return toast('请输入昵称'); send({ t: 'join', nick: n }); };
+$('#nick').addEventListener('keydown', e => { if (e.key === 'Enter') $('#nick-btn').click(); });
+$('#start-btn').onclick = () => send({ t: 'start' });
+$('#ms-save').onclick = () => { send({ t: 'setModel', token: $('#ms-token').value, model: $('#ms-model').value }); $('#ms-token').value = ''; toast('已保存（令牌不会显示给其他人）'); };
+const inviteUrl = () => location.origin + '/?room=' + code;
+$('#copy-link').onclick = async () => { try { await navigator.clipboard.writeText(inviteUrl()); toast('邀请链接已复制'); } catch { prompt('复制链接', inviteUrl()); } };
+$('#share-link').onclick = () => { if (navigator.share) navigator.share({ title: 'AI 剧本杀 · ' + S.script.title, text: '来和我一起玩剧本杀，房间号 ' + code, url: inviteUrl() }).catch(() => {}); else $('#copy-link').click(); };
+
+function cardFace(c) {
+  return `<div class="face front-face">${avatar(c.name, { size: 'xl' })}<h3>${esc(c.name)}</h3><div class="meta">${esc(c.gender)} · ${c.age}岁</div><p>${esc(c.card)}</p></div>`;
+}
+function renderDraw() {
+  show('draw');
+  const s = S.script;
+  $('#draw-theme').textContent = s.title;
+  const st = $('#draw-stage');
+  const mine = S.me && S.me.charId ? charById(S.me.charId) : null;
+  if (mine) {
+    if (!st.dataset.done) {
+      st.dataset.done = '1';
+      st.innerHTML = `<div class="flip big" id="my-card"><div class="inner"><div class="face back-face"><span>${GLYPH[s.id]}</span></div>${cardFace(mine)}</div></div>`;
+      setTimeout(() => { $('#my-card').classList.add('flipped'); $('#my-card .front-face').classList.add('shine'); }, drawnAnim ? 120 : 10);
+      $('#draw-hint').textContent = '这是你的身份。只有你能看到完整剧本。';
+    }
+  } else if (S.me) {
+    const n = S.drawPool;
+    if (st.dataset.n != n) {
+      st.dataset.n = n;
+      st.innerHTML = Array.from({ length: s.players }, (_, i) => `<div class="flip ${i >= n ? 'taken' : ''}" style="animation-delay:${i * .07}s"><div class="inner"><div class="face back-face"><span>${GLYPH[s.id]}</span></div></div></div>`).join('');
+      $$('.flip:not(.taken)', st).forEach(el => el.onclick = () => { el.style.transform = 'translateY(-10px)'; send({ t: 'draw' }); });
+    }
+  } else st.innerHTML = '<p class="hint center">游戏已开始，你未入座。</p>';
+  const drawn = S.players.filter(p => !p.isAI && p.charId).length, all = S.players.filter(p => !p.isAI).length;
+  $('#draw-status').textContent = `真人玩家抽卡进度 ${drawn}/${all}，剩余身份卡将交给 AI 玩家。`;
+}
+
+function renderGame() {
+  show('game');
+  const s = S.script;
+  $('#g-script').textContent = s.title;
+  $('#g-code').textContent = S.code;
+  $('#g-phase').textContent = S.phaseLabel;
+  const idx = S.phases.findIndex(p => p.id === S.phase);
+  $('#g-progress').innerHTML = S.phases.slice(1).map((p, i) => `<i class="${i + 1 < idx ? 'done' : i + 1 === idx ? 'cur' : ''}" data-l="${p.label}"></i>`).join('');
+  const rb = $('#ready-btn');
+  const readyPhase = !['intro', 'vote', 'reveal'].includes(S.phase);
+  rb.classList.toggle('hidden', !S.me || !readyPhase);
+  rb.textContent = S.me && S.me.ready ? '已准备 ✓' : (S.phase.startsWith('act') ? '读完了' : '准备好了');
+  rb.classList.toggle('on', !!(S.me && S.me.ready));
+  $('#force-btn').classList.toggle('hidden', !(S.me && S.me.isHost) || S.phase === 'reveal');
+  $('#force-btn').textContent = S.phase === 'reveal' ? '' : '推进 ›';
+  $('[data-tab=vote]').classList.toggle('hidden', S.phase !== 'vote');
+  $('#composer').classList.toggle('hidden', !S.me || !S.me.charId || tab === 'script' || tab === 'clues' || tab === 'people' || tab === 'vote' || (tab === 'pm' && pmWith == null));
+  $('#msg').placeholder = tab === 'pm' ? `私聊 ${nameOfSeat(pmWith)}…` : (S.phase === 'intro' ? '轮到你时，在这里做自我介绍…' : '发言…（@DM 可向主持人提问）');
+  renderScript(); renderChat(); renderPm(); renderClues(); renderPeople(); renderVote(); renderTyping(); updateDots();
+}
+
+function renderScript() {
+  const el = $('#p-script'); const c = S.myChar; const s = S.script;
+  const key = JSON.stringify([S.phase.startsWith('act') || S.phase, c && c.acts.length]);
+  if (el.dataset.k === key) return; el.dataset.k = key;
+  let h = '';
+  if (c) h += `<div class="me-card glass">${avatar(c.name, { size: 'lg' })}<div><h3>${esc(c.name)}</h3><p>${esc(c.gender)} · ${c.age}岁 · ${esc(c.card)}</p></div></div>`;
+  h += `<div class="scroll"><h2>${esc(s.title)}</h2><div class="orn">◆ 故 事 背 景 ◆</div><div class="txt">${paras(s.intro)}</div></div>`;
+  if (c) {
+    for (const a of c.acts.slice().reverse()) h += `<div class="scroll"><h2>${esc(a.title)}</h2><div class="orn">◆ 仅 你 可 见 ◆</div><div class="txt">${paras(a.text)}</div></div>`;
+    if (c.secret) h += `<div class="scroll"><h2>任务与秘密</h2><div class="orn">◆ 切 勿 外 传 ◆</div><div class="box"><b>你的秘密：</b>${esc(c.secret)}</div><div class="box"><b>需要隐瞒：</b>${esc(c.hide)}</div><div class="box"><b>你的目标：</b><br>${c.objectives.map(o => '· ' + esc(o)).join('<br>')}</div>${c.timeline ? `<div class="box"><b>你的时间线：</b>${esc(c.timeline)}</div>` : ''}</div>`;
+    if (c.acts.length < 2) h += `<div class="scroll locked"><h2>第二幕</h2><div class="orn">◆ 尚 未 解 锁 ◆</div><p>第一轮搜证结束后开启</p></div>`;
+  }
+  el.innerHTML = h;
+  // put the newest act on top when reading
+}
+
+function msgHtml(m) {
+  if (m.kind === 'system') return `<div class="sysmsg">— ${esc(m.text)} —</div>`;
+  if (m.kind === 'dm') return `<div class="msg dmsg"><div class="dm-note">${esc(m.text)}</div></div>`;
+  const p = playerBySeat(m.from); const mine = S.me && m.from === S.me.seat;
+  const nm = p ? p.name : '?';
+  return `<div class="msg ${mine ? 'mine' : ''}">${avatar(nm, { size: 'sm', ai: p && p.isAI })}<div class="body"><div class="who">${esc(nm)}${p && !p.isAI && p.charId ? `<small>${esc(p.nick)}</small>` : ''}</div><div class="bubble">${esc(m.text)}</div></div></div>`;
+}
+function appendTo(list, items, set, fn) {
+  const nearBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 120;
+  let added = false;
+  for (const m of items) { if (set.has(m.id)) continue; set.add(m.id); list.insertAdjacentHTML('beforeend', fn(m)); added = true; }
+  if (added && (nearBottom || items.length && S.me && items[items.length - 1].from === S.me.seat)) requestAnimationFrame(() => list.scrollTop = list.scrollHeight);
+}
+function renderChat() {
+  const list = $('#chat-list');
+  if (!S.messages.length && !list.childElementCount) list.innerHTML = '<div class="empty-state">公聊尚未开始</div>';
+  if (S.messages.length && list.querySelector('.empty-state')) list.innerHTML = '';
+  appendTo(list, S.messages, renderedChat, msgHtml);
+}
+function renderPm() {
+  const others = S.players.filter(p => p.charId && (!S.me || p.seat !== S.me.seat));
+  if (pmWith == null) {
+    $('#pm-list').classList.remove('hidden'); $('#pm-thread').classList.add('hidden');
+    $('#pm-list').innerHTML = (others.length ? `<p class="hint" style="max-width:820px;margin:0 auto 12px">私聊内容只有你们两人可见。AI 玩家也会回复你，并且可能对你有所隐瞒。</p>` : '<div class="empty-state">抽卡后可以私聊</div>') + others.map(p => {
+      const th = S.pms.filter(m => m.a === Math.min(p.seat, S.me.seat) && m.b === Math.max(p.seat, S.me.seat));
+      const last = th[th.length - 1];
+      const unread = th.filter(m => m.from !== S.me.seat).length - (seenPm[p.seat] || 0);
+      return `<div class="pm-item" data-seat="${p.seat}">${avatar(p.name, { ai: p.isAI, off: !p.connected })}<div class="t"><b>${esc(p.name)}</b><span>${last ? esc((last.from === S.me.seat ? '我：' : '') + last.text) : (p.isAI ? 'AI 玩家 · 点击开始私聊' : esc(p.nick) + ' · 点击开始私聊')}</span></div>${unread > 0 ? `<span class="badge">${unread}</span>` : ''}</div>`;
+    }).join('');
+    $$('.pm-item').forEach(el => el.onclick = () => { pmWith = +el.dataset.seat; renderedPm = new Set(); $('#pm-msgs').innerHTML = ''; renderGame(); });
+  } else {
+    $('#pm-list').classList.add('hidden'); $('#pm-thread').classList.remove('hidden');
+    const p = playerBySeat(pmWith);
+    $('#pm-title').innerHTML = `${esc(p.name)} ${p.isAI ? '<span class="pill">AI</span>' : `<span class="pill">${esc(p.nick)}</span>`}`;
+    const th = S.pms.filter(m => m.a === Math.min(pmWith, S.me.seat) && m.b === Math.max(pmWith, S.me.seat));
+    seenPm[pmWith] = th.filter(m => m.from !== S.me.seat).length;
+    appendTo($('#pm-msgs'), th.map(m => ({ ...m, kind: 'public' })), renderedPm, msgHtml);
+    if (!th.length && !$('#pm-msgs').childElementCount) $('#pm-msgs').innerHTML = `<div class="empty-state">和 ${esc(p.name)} 的私聊<br>只有你们两人能看到</div>`;
+  }
+}
+$('#pm-back').onclick = () => { pmWith = null; renderGame(); };
+
+function renderClues() {
+  const el = $('#p-clues');
+  const loc = S.locations;
+  const key = JSON.stringify([loc, S.clues.map(c => c.id + c.public), S.me && S.me.searchesLeft, el._f]);
+  if (el.dataset.k === key) return; el.dataset.k = key;
+  let h = '';
+  if (loc) {
+    const left = S.me ? S.me.searchesLeft : 0;
+    h += `<div class="search-head"><h3>搜 证</h3><span class="left-badge">剩余 ${left} 次</span></div><div class="locs">${loc.map(l => `<div class="loc ${l.left && left ? '' : 'none'}" data-loc="${l.id}"><b>${esc(l.name)}</b><span>${l.left ? '尚有 ' + l.left + ' 处可疑' : '已搜空'}</span></div>`).join('')}</div>`;
+  }
+  const f = el._f || 'all';
+  const list = S.clues.filter(c => f === 'all' || (f === 'mine' ? c.mine : c.public));
+  h += `<div class="filter"><button class="btn xs ${f === 'all' ? 'gold' : 'ghost'}" data-f="all">全部 ${S.clues.length}</button><button class="btn xs ${f === 'mine' ? 'gold' : 'ghost'}" data-f="mine">我的</button><button class="btn xs ${f === 'pub' ? 'gold' : 'ghost'}" data-f="pub">已公开</button></div>`;
+  h += list.length ? `<div class="clue-grid">${list.slice().reverse().map(clueHtml).join('')}</div>` : '<div class="empty-state">暂无线索<br>搜证阶段点击地点即可搜查</div>';
+  el.innerHTML = h;
+  $$('.loc', el).forEach(b => b.onclick = () => send({ t: 'search', location: b.dataset.loc }));
+  $$('[data-f]', el).forEach(b => b.onclick = () => { el._f = b.dataset.f; renderClues(); });
+  $$('.pub', el).forEach(b => b.onclick = () => send({ t: 'publish', clueId: b.dataset.id }));
+}
+function clueHtml(c) {
+  return `<div class="clue"><span class="no">第${c.round}轮</span><div class="loc-tag">${esc(c.location)}</div><h4>${esc(c.title)}</h4><p>${esc(c.text)}</p>${c.public ? '<span class="stamp">公开</span>' : ''}<div class="foot2"><span>${c.mine ? '我搜到的' : '来自 ' + esc(c.by)}</span>${c.mine && !c.public ? `<button class="pub" data-id="${c.id}">公开线索</button>` : ''}</div></div>`;
+}
+function onSearchResult(m) {
+  if (!m.ok) return toast(m.msg);
+  const c = m.clue;
+  $('#modal-card').innerHTML = `<div class="found"><div class="k">发 现 线 索</div>${clueHtml({ ...c, round: '', mine: true, public: false }).replace('<button class="pub"', '<button class="pub hidden"')}<div class="row"><button class="btn ghost" id="keep">暂不公开</button><button class="btn gold" id="pubnow">公开给所有人</button></div></div>`;
+  $('#modal').classList.remove('hidden');
+  $('#keep').onclick = closeModal;
+  $('#pubnow').onclick = () => { send({ t: 'publish', clueId: c.id }); closeModal(); };
+}
+
+function renderPeople() {
+  const el = $('#p-people');
+  const key = JSON.stringify(S.players.map(p => [p.seat, p.connected, p.ready, p.voted]));
+  if (el.dataset.k === key) return; el.dataset.k = key;
+  el.innerHTML = `<div class="people">${S.players.filter(p => p.charId).map(p => {
+    const c = charById(p.charId);
+    const me = S.me && p.seat === S.me.seat;
+    return `<div class="person">${avatar(c.name, { size: 'lg', ai: p.isAI, off: !p.connected })}<div style="flex:1;min-width:0"><h4>${esc(c.name)}${me ? '<span class="pill">我</span>' : ''}${p.ready && !p.isAI ? '<span class="pill r">已准备</span>' : ''}</h4><div class="m">${esc(c.gender)} · ${c.age}岁 · ${p.isAI ? 'AI 玩家' : '玩家 ' + esc(p.nick)}</div><p>${esc(c.card)}</p></div>${me ? '' : `<div class="acts"><button class="btn ghost xs" data-pm="${p.seat}">私聊</button></div>`}</div>`;
+  }).join('')}</div><div class="scroll" style="margin-top:20px"><h2>死者</h2><div class="orn">◆ ${esc(S.script.victim.name)} ◆</div><div class="txt">${paras(S.script.victim.desc)}</div></div>`;
+  $$('[data-pm]', el).forEach(b => b.onclick = () => { pmWith = +b.dataset.pm; renderedPm = new Set(); $('#pm-msgs').innerHTML = ''; setTab('pm'); });
+}
+
+function renderVote() {
+  const el = $('#p-vote');
+  if (S.phase !== 'vote') { el.innerHTML = ''; return; }
+  const my = S.me && S.me.vote;
+  const key = JSON.stringify([my, voteSel, S.players.map(p => p.voted)]);
+  if (el.dataset.k === key) return; el.dataset.k = key;
+  el.innerHTML = `<div class="center"><div class="theme-tag">最终指认</div><h2 class="title-xl" style="font-size:28px">谁是凶手？</h2><p class="hint">${my ? '你已投票，等待其他玩家…' : '选择一张角色卡，然后确认指认。投票后不可更改。'}</p></div>
+    <div class="vote-status">${S.players.map(p => `<span class="${p.voted ? 'v' : ''}">${esc(p.name)} ${p.voted ? '✓' : '…'}</span>`).join('')}</div>
+    <div class="vote-grid">${S.script.characters.map(c => `<div class="vcard ${(my || voteSel) === c.id ? 'sel' : ''} ${S.me && S.me.charId === c.id ? 'self' : ''}" data-c="${c.id}">${avatar(c.name, { size: 'lg' })}<h4>${esc(c.name)}</h4><div class="m">${esc(c.gender)} · ${c.age}岁</div></div>`).join('')}</div>
+    ${my ? '' : `<div class="vote-bar"><button class="btn gold big" id="vote-go" ${voteSel ? '' : 'disabled'}>确认指认${voteSel ? ' · ' + esc(charById(voteSel).name) : ''}</button></div>`}`;
+  if (!my) {
+    $$('.vcard', el).forEach(v => v.onclick = () => { voteSel = v.dataset.c; renderVote(); });
+    const go = $('#vote-go'); if (go) go.onclick = () => send({ t: 'vote', charId: voteSel });
+  }
+}
+
+function renderReveal() {
+  show('reveal');
+  const r = S.result; if (!r) return;
+  if (revealDone) return; revealDone = true;
+  const m = charById(r.murderer);
+  const total = Math.max(1, ...Object.values(r.tally));
+  const el = $('#reveal');
+  el.innerHTML = `
+    <div class="rv-head"><div class="k">复 盘</div><h1>真相</h1></div>
+    <div class="rv-verdict ${r.caught ? 'win' : 'lose'}">${r.caught ? '凶手被成功指认' : '真凶逃脱了'}</div>
+    <div class="rv-card"><div class="flip big" id="rv-flip"><div class="inner"><div class="face back-face"><span>?</span></div>${cardFace(m).replace('</div>', '</div>').replace(/<\/div>$/, '<div class="murder">凶手</div></div>')}</div></div></div>
+    <div class="glass rv-section"><h3>投 票 结 果</h3><div class="tally">${S.script.characters.map(c => `<div class="row ${c.id === r.murderer ? 'm' : ''}"><b>${esc(c.name)}</b><div class="bar"><i data-w="${(r.tally[c.id] / total) * 100}"></i></div><span>${r.tally[c.id]}</span></div>`).join('')}</div>
+      <div class="hint">${r.votes.map(v => `${esc(v.from)} → ${esc(v.to)}`).join('　')}</div></div>
+    <div class="glass rv-section"><h3>案 件 复 盘</h3>${r.review.map(p => `<p class="rv-para">${esc(p)}</p>`).join('')}</div>
+    <div class="glass rv-section"><h3>推 理 链</h3><p class="rv-para">${esc(r.solution)}</p></div>
+    <div class="glass rv-section"><h3>众 人 的 秘 密</h3>${r.characters.map(c => `<div class="secret-row ${c.isMurderer ? 'k' : ''}"><b>${esc(c.name)}</b><span class="who">${esc(c.player)}${c.isMurderer ? ' · 凶手' : ''}</span><br>${esc(c.secret)}</div>`).join('')}</div>
+    <div style="display:flex;gap:10px"><button class="btn ghost big" id="rv-chat">回到聊天</button><a class="btn gold big" href="/" style="text-align:center;text-decoration:none">再开一本</a></div>`;
+  setTimeout(() => $('#rv-flip').classList.add('flipped'), 1600);
+  setTimeout(() => $$('.tally .bar i').forEach(i => i.style.width = i.dataset.w + '%'), 2200);
+  $$('.rv-para').forEach((p, i) => setTimeout(() => p.classList.add('show'), 3000 + i * 700));
+  $('#rv-chat').onclick = () => { window._viewChat = true; renderGame(); setTab('chat'); };
+}
+
+function renderTyping() {
+  if (!S) return;
+  const pub = typingSeats.filter(s => !(S.me && s === S.me.seat));
+  const fmt = (arr) => arr.length ? `${arr.map(s => esc(nameOfSeat(s))).join('、')} 正在输入<span class="dots"><i></i><i></i><i></i></span>` : '';
+  // server sends both public + pm typers relevant to me; show pm typer only in that thread
+  const inThread = pmWith != null && pub.includes(pmWith);
+  const t1 = $('#chat-typing'), t2 = $('#pm-typing');
+  const pubOnly = pub.filter(s => !(pmWith != null && s === pmWith && inThread));
+  t1.innerHTML = fmt(pubOnly); t1.classList.toggle('on', !!pubOnly.length);
+  t2.innerHTML = inThread ? fmt([pmWith]) : ''; t2.classList.toggle('on', inThread);
+}
+
+function updateDots() {
+  const pubCount = S.messages.filter(m => m.kind !== 'system').length;
+  if (tab === 'chat') seenPublicCount = pubCount;
+  $('[data-tab=chat] .dot').classList.toggle('on', pubCount > seenPublicCount);
+  const unreadPm = S.me ? S.pms.filter(m => m.from !== S.me.seat).length - Object.values(seenPm).reduce((a, b) => a + b, 0) : 0;
+  $('[data-tab=pm] .dot').classList.toggle('on', unreadPm > 0);
+  if (tab === 'clues') seenClues = S.clues.length;
+  $('[data-tab=clues] .dot').classList.toggle('on', S.clues.length > seenClues);
+}
+
+function setTab(t) {
+  tab = t;
+  $$('.tabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === t));
+  $$('.pane').forEach(p => p.classList.toggle('active', p.id === 'p-' + t));
+  if (S && S.phase !== 'lobby' && S.phase !== 'draw') renderGame();
+  if (t === 'chat') { const l = $('#chat-list'); requestAnimationFrame(() => l.scrollTop = l.scrollHeight); }
+}
+$$('.tabs button').forEach(b => b.onclick = () => setTab(b.dataset.tab));
+$('#ready-btn').onclick = () => send({ t: 'ready' });
+$('#force-btn').onclick = () => { if (confirm('作为房主，强制进入下一阶段？')) send({ t: 'force' }); };
+function sendMsg() {
+  const v = $('#msg').value.trim(); if (!v) return;
+  if (tab === 'pm' && pmWith != null) send({ t: 'pm', to: pmWith, text: v });
+  else send({ t: 'chat', text: v });
+  $('#msg').value = '';
+}
+$('#send').onclick = sendMsg;
+$('#msg').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); sendMsg(); } });
+
+// countdown
+setInterval(() => {
+  if (!S || !S.phaseEndsAt) { $('#g-timer').textContent = S && S.phase === 'intro' ? '轮流发言' : '--:--'; return; }
+  const left = Math.max(0, Math.round((S.phaseEndsAt - (Date.now() + clockSkew)) / 1000));
+  $('#g-timer').textContent = `${String(Math.floor(left / 60)).padStart(2, '0')}:${String(left % 60).padStart(2, '0')}`;
+  $('#g-timer').classList.toggle('low', left <= 15);
+}, 1000);
+
+// boot
+const params = new URLSearchParams(location.search);
+const rc = (params.get('room') || '').toUpperCase();
+if (rc) room(rc); else home();
+window.__S = () => S;
+})();
