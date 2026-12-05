@@ -291,7 +291,7 @@ function renderScript() {
 
 function msgHtml(m) {
   if (m.kind === 'system') return `<div class="sysmsg">— ${esc(m.text)} —</div>`;
-  if (m.kind === 'dm') return `<div class="msg dmsg"><div class="dm-note">${esc(m.text).replace(/\*\*([^*]+?)\*\*/g, '<b>$1</b>').replace(/\n/g, '<br>')}</div></div>`;
+  if (m.kind === 'dm') return `<div class="msg dmsg"><div class="dm-note md">${md(m.text)}</div></div>`;
   if (m.kind === 'private') return `<div class="msg dmsg"><div class="dm-note private">${esc(m.text)}</div></div>`;
   const p = playerBySeat(m.from); const mine = S.me && m.from === S.me.seat;
   const nm = p ? p.name : '?';
