@@ -1,10 +1,12 @@
 # AI 剧本杀（jubensha-ai）
 
-与 AI 同桌的线上多人剧本杀。真人玩家用各自手机进入同一房间，空位由 AI 玩家补齐，AI 主持人（DM）带完整流程：
+> 一个人也能开本：真人用手机打开邀请链接入座，空位由 AI 玩家补齐，AI 主持人（DM）带完整流程，三本原创剧本开箱即玩。
 
-**选本 → 抽卡 → 阅读第一幕 → 自我介绍 → 公聊/私聊 → 第一轮搜证 → 第二幕 → 第二轮搜证 → 终局讨论 → 投票指认 → 复盘**
+- 🎭 **与 AI 同桌**：每位 AI 玩家只读得到自己的剧本，会隐瞒、会说谎，也会被你私聊套话。
+- 🧭 **完整流程**：选本 → 抽卡 → 第一幕 → 自我介绍 → 公聊/私聊 → 第一轮搜证 → 第二幕 → 第二轮搜证 → 终局讨论 → 投票指认 → 复盘。
+- ☁️ **零运维**：Cloudflare Workers + Durable Objects 实时同步，Workers AI 免 API Key；也可换用魔搭 ModelScope 模型。
 
-在线地址：https://jubensha-ai.wy165611.workers.dev
+**在线试玩：** https://jubensha-ai.wy165611.workers.dev
 
 ## 玩法
 
@@ -41,7 +43,7 @@
   "id": "shenfu",                  // 唯一 id
   "title": "沈府夜宴",
   "players": 5,                    // 角色数 = 座位数
-  "theme": "古风宅斗",              // 前端主题：shenfu/wusuo/xueye 对应三种配色，其他 id 用默认
+  "theme": "古风宅斗",              // 题材标签（仅展示）；前端配色按剧本 id 选择：shenfu/wusuo/xueye 各有主题，其他 id 用默认
   "premise": "一句话简介",
   "duration": "约90分钟",
   "intro": "公开背景（所有人可见）",

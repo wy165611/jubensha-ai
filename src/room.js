@@ -261,7 +261,12 @@ export class Room {
   finishDraw() {
     const st = this.st;
     if (st.phase !== 'draw') return;
-    const free = shuffle(this.script.characters.filter(c => !st.players.some(p => p.charId === c.id)));
+    let free = shuffle(this.script.characters.filter(c => !st.players.some(p => p.charId === c.id)));
+    // humans who never drew (host forced the phase): deal them a card first, so no human is left without a role
+    for (const h of this.humans().filter(p => !p.charId)) {
+      h.charId = free.shift().id;
+      this.sys(`${h.nick} 未抽卡，系统已为其随机发放身份卡`);
+    }
     let seat = this.humans().length;
     for (const c of free) {
       st.players.push({ seat: seat++, token: null, nick: 'AI', isAI: true, charId: c.id, connected: true, ready: true });
@@ -485,6 +490,10 @@ export class Room {
       if (this.queue.some(j => j.kind === 'public' && j.seat === job.seat)) return;
       if (this.queue.filter(j => j.kind === 'public').length >= 3) return;
     }
+    // the AI always answers the latest PM, so one queued reply per thread is enough
+    if (job.kind === 'pm' && this.queue.some(j => j.kind === 'pm' && j.seat === job.seat && j.with === job.with)) return;
+    // cap queued DM questions so spamming "?" cannot flood the AI queue
+    if (job.kind === 'dm' && this.queue.filter(j => j.kind === 'dm').length >= 2) return;
     if (front) this.queue.unshift(job); else this.queue.push(job);
     this.pump();
   }
