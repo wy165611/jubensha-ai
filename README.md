@@ -4,7 +4,7 @@
 
 - 🎭 **与 AI 同桌**：每位 AI 玩家只读得到自己的剧本，会隐瞒、会说谎，也会被你私聊套话。
 - 🧭 **完整流程**：选本 → 抽卡 → 第一幕 → 自我介绍 → 公聊/私聊 → 第一轮搜证 → 第二幕 → 第二轮搜证 → 终局讨论 → 投票指认 → 复盘。
-- ☁️ **零运维**：Cloudflare Workers + Durable Objects 实时同步，Workers AI 免 API Key；也可换用魔搭 ModelScope 模型。
+- ☁️ **零运维**：Cloudflare Workers + Durable Objects 实时同步；AI 默认用阿里云百炼（通义千问），未配置密钥或出错时自动回退到 Workers AI，游戏不会冷场。
 
 **在线试玩：** https://jubensha-ai.wy165611.workers.dev
 
@@ -29,7 +29,27 @@
 
 - **Cloudflare Worker**（`src/index.js`）：提供页面、`/api/scripts`、`/api/rooms`，并把 `/ws/:code` 转给房间。
 - **Durable Object `Room`**（`src/room.js`）：一个房间一个 DO，WebSocket 实时同步；状态存 DO 存储，支持断线重连（`localStorage` 里的玩家 token）。
-- **AI**（Workers AI 绑定，无需 API key）：默认 `@cf/qwen/qwen3.8-27b`（关闭思考模式），失败时回退 `@cf/zai-org/glm-4.7-flash`；单次超时 30 秒、各重试一次。房主可在大厅粘贴魔搭 ModelScope API-Inference 令牌（OpenAI 兼容，`https://api-inference.modelscope.cn/v1`）改用更强模型，令牌只存于该房间 DO，不会下发给任何客户端。
+- **AI**（`src/llm.js`）：默认走**阿里云百炼**（DashScope）OpenAI 兼容 Chat Completions 接口：AI 玩家用 `qwen3.8-flash`，主持人（DM）回答用 `qwen3.7-plus`，均以 `enable_thinking: false` 关闭思考模式，求快、中文自然。每次调用有超时（玩家 15 秒 / DM 20 秒）并重试一次；若服务器没配置 `DASHSCOPE_API_KEY`，或百炼报错/超时，自动回退到 Workers AI 绑定（`@cf/qwen/qwen3.8-27b` → `@cf/zai-org/glm-4.7-flash`）。复盘内容是剧本里写好的文字，不调用模型。
+- **大厅里的模型选择**：房主可在“AI 模型”里选择 阿里云百炼（默认）/ 魔搭 ModelScope / Workers AI，并可粘贴自己的百炼 API Key、模型 ID 和地域（北京/新加坡），只对本房间生效、覆盖服务器密钥。密钥只存在该房间的 Durable Object 里，不会下发给任何客户端，也不会写进日志。`/api/health` 的 `ai` 字段显示当前服务器生效的提供方和模型（不含任何密钥）。
+
+### 配置阿里云百炼
+
+密钥只放在 Worker Secret 里，**不要写进代码或 `wrangler.toml`**：
+
+```bash
+npx wrangler secret put DASHSCOPE_API_KEY     # 粘贴百炼 API Key（sk-…）
+```
+
+或在 Cloudflare 控制台：Workers & Pages → `jubensha-ai` → Settings → Variables and Secrets → Add → 类型选 Secret，名称 `DASHSCOPE_API_KEY`。设置后立即生效，无需重新部署；打开 `/api/health`，`ai.provider` 变为 `bailian` 即表示已启用。
+
+可选环境变量（控制台里按 Text 类型添加；`wrangler.toml` 设了 `keep_vars = true`，部署不会清掉它们）：
+
+| 变量 | 默认值 | 说明 |
+|---|---|---|
+| `DASHSCOPE_BASE_URL` | `https://dashscope.aliyuncs.com/compatible-mode/v1` | 北京地域。API Key 与地域绑定：新加坡用 `https://dashscope-intl.aliyuncs.com/compatible-mode/v1`；也可用业务空间专属域名 `https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/compatible-mode/v1` |
+| `BAILIAN_PLAYER_MODEL` | `qwen3.8-flash` | AI 玩家模型 |
+| `BAILIAN_DM_MODEL` | `qwen3.7-plus` | 主持人模型 |
+
 - **AI 隐私**（`src/game.js` → `buildAIPrompt`）：每次 AI 发言都是一次独立调用，提示词只包含：公开背景与角色卡、**该角色自己**已解锁的剧本、自己的秘密/目标、自己搜到的线索与已公开线索、公聊记录、以及**与自己有关**的私聊。DM 提示词只含公开信息，不知道真相。`npm test` 会逐句检查每个 AI 提示词里没有其他角色的剧本、秘密、真相或他人的私有线索。
 - **节奏控制**：AI 发言串行排队（一次只有一个 AI 在“输入中”），每条限 120 字；真人发言后最多 1～2 个 AI 回应（被点名者优先）；冷场一段时间才由最少发言的 AI 接话；每阶段每个 AI 发言有上限；DM 会点名长时间沉默的真人。
 - **前端**：`src/static/`（无框架，打包进 Worker）。移动端优先，适配 iPhone 安全区；三种剧本各有主题配色；翻牌抽卡、卷轴剧本、线索卡、投票卡、复盘揭晓动画。字体 Noto Serif SC（fonts.loli.net 国内镜像，非阻塞加载，回退到系统宋体）。
@@ -86,10 +106,11 @@
 
 ```bash
 npm install
-npm test                      # AI 提示词隐私检查
+npm test                      # AI 提示词隐私检查 + 百炼/回退/密钥不泄露检查
 npx wrangler dev              # 本地（Workers AI 绑定需登录 Cloudflare）
 npx wrangler deploy           # 部署
 # 可选：测试用调试密钥（开启 /api/aitest 与 /api/rooms/:code/debug）
+# /api/aitest?key=…&provider=bailian[&role=dm] 返回实际作答的提供方和模型
 npx wrangler secret put DEBUG_KEY
 node test/e2e.mjs https://你的域名 shenfu 2 [DEBUG_KEY]   # 2 个真人客户端走完整流程
 ```
@@ -98,7 +119,7 @@ node test/e2e.mjs https://你的域名 shenfu 2 [DEBUG_KEY]   # 2 个真人客�
 
 ## 已知限制
 
-- Workers AI 免费额度每天 10,000 Neurons，一局约消耗几百次 AI 调用以内；额度用完后 AI 会沉默（自我介绍/投票有兜底逻辑），可改用魔搭令牌。
+- Workers AI 免费额度每天 10,000 Neurons，一局约消耗几百次 AI 调用以内；这只影响回退路径；配置百炼密钥后主要走百炼（按量计费，见百炼控制台）。
 - AI 发言延迟约 2～8 秒；AI 是串行发言，人多时回应会排队。
 - 游戏开始后不能再加入新的真人（重连原座位可以）。
 - AI 偶尔会说出剧本里没有的细节或推理失误，这是大模型的特性。

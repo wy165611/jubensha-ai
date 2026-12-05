@@ -1,4 +1,5 @@
 import { SCRIPTS, scriptSummary } from './game.js';
+import { serverAIInfo, generate } from './llm.js';
 import INDEX_HTML from './static/index.html';
 import APP_CSS from './static/app.css';
 import APP_JS from './static/app.js.txt';
@@ -41,7 +42,16 @@ export default {
       const stub = env.ROOM.get(env.ROOM.idFromName(m[1]));
       return stub.fetch(req);
     }
-    if (p === '/api/health') return Response.json({ ok: true, scripts: Object.keys(SCRIPTS).length });
+    if (p === '/api/health') return Response.json({ ok: true, scripts: Object.keys(SCRIPTS).length, ai: serverAIInfo(env) });
+    if (p === '/api/aitest' && env.DEBUG_KEY && url.searchParams.get('key') === env.DEBUG_KEY && url.searchParams.get('provider')) {
+      // end-to-end check of the provider chain (bailian → workers-ai fallback); returns which one answered
+      const role = url.searchParams.get('role') === 'dm' ? 'dm' : 'player';
+      const t0 = Date.now();
+      try {
+        const r = await generate({ env, roomLLM: { provider: url.searchParams.get('provider') }, role, system: '你是剧本杀玩家，扮演民国管家，简短回答。', user: '你昨晚十点半在哪里？', maxTokens: 120 });
+        return Response.json({ ms: Date.now() - t0, provider: r.provider, model: r.model, text: r.text });
+      } catch (e) { return Response.json({ ms: Date.now() - t0, error: String(e && e.message || e) }); }
+    }
     if (p === '/api/aitest' && env.DEBUG_KEY && url.searchParams.get('key') === env.DEBUG_KEY) {
       const model = url.searchParams.get('model') || '@cf/qwen/qwen3-30b-a3b-fp8';
       const t0 = Date.now();

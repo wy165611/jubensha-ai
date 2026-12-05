@@ -13,7 +13,7 @@ body[data-theme="home"]{ --glow:rgba(210,173,102,.25);}
 
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font-family:var(--serif);overflow:hidden}
-button,input{font-family:inherit}
+button,input,select{font-family:inherit}
 .hidden{display:none!important}
 
 /* ============ Background ============ */
@@ -94,7 +94,10 @@ input:focus{border-color:var(--gold)}
 .switch.on{background:var(--gold)}.switch.on:after{transform:translateX(20px)}
 details{margin:8px 0 14px;border-top:1px dashed var(--line);padding-top:10px}
 summary{cursor:pointer;color:var(--gold2);font-size:14px;letter-spacing:.05em}
-details input{margin-top:8px}
+details input,details select{margin-top:8px}
+select{width:100%;background:rgba(0,0,0,.35);border:1px solid var(--line);border-radius:12px;color:var(--ink);padding:12px 14px;font-size:16px;outline:none;appearance:auto}
+select option{background:#141a26;color:var(--ink)}
+select:focus{border-color:var(--gold)}
 
 /* ============ Lobby ============ */
 .topline{display:flex;justify-content:space-between;align-items:center}

@@ -54,10 +54,20 @@
   <div id="seats" class="seats"></div>
   <div id="host-panel" class="glass host-panel hidden">
     <details>
-      <summary>高级：使用魔搭（ModelScope）模型</summary>
-      <p class="hint">粘贴你的魔搭 API-Inference 令牌，AI 玩家将改用更强的模型。令牌只保存在本房间的服务器端，不会发给其他玩家。</p>
-      <input id="ms-token" type="password" placeholder="ms-xxxxxxxx" autocomplete="off">
-      <input id="ms-model" placeholder="模型 ID（默认 Qwen/Qwen3-235B-A22B-Instruct-2507）" autocomplete="off">
+      <summary>AI 模型：阿里云百炼（默认）· 可换用自己的密钥</summary>
+      <p class="hint">默认使用服务器配置的阿里云百炼（AI 玩家 qwen3.8-flash，主持人 qwen3.7-plus）。你也可以粘贴自己的百炼 API Key 和模型 ID，只对本房间生效。密钥只保存在本房间的服务器端，不会发给任何玩家。百炼出错时自动改用 Workers AI，游戏不会冷场。</p>
+      <select id="llm-provider">
+        <option value="bailian" selected>阿里云百炼（默认）</option>
+        <option value="modelscope">魔搭 ModelScope</option>
+        <option value="workers-ai">Workers AI（内置免费）</option>
+      </select>
+      <select id="llm-region">
+        <option value="">地域：跟随服务器设置（北京）</option>
+        <option value="beijing">华北2（北京）</option>
+        <option value="singapore">新加坡</option>
+      </select>
+      <input id="ms-token" type="password" placeholder="百炼 API Key：sk-xxxxxxxx（可留空，用服务器密钥）" autocomplete="off">
+      <input id="ms-model" placeholder="模型 ID（可留空：玩家 qwen3.8-flash / 主持人 qwen3.7-plus）" autocomplete="off">
       <button id="ms-save" class="btn ghost sm">保存模型设置</button>
     </details>
     <button id="start-btn" class="btn gold big">开始游戏</button>

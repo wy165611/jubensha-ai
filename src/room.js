@@ -3,19 +3,13 @@ import {
   publicCard, actsUnlocked, roundOf, allClues, clueById, locName,
   buildAIPrompt, buildDMPrompt, buildVotePrompt, cleanLLM
 } from './game.js';
-
-const CF_MODELS = ['@cf/qwen/qwen3.8-27b', '@cf/zai-org/glm-4.7-flash'];
-const MS_BASE = 'https://api-inference.modelscope.cn/v1/chat/completions';
-const MS_DEFAULT_MODEL = 'Qwen/Qwen3-235B-A22B-Instruct-2507';
+import { generate, modelLabel, resolveRemote, PROVIDERS, PROVIDER_LABEL, BAILIAN_REGIONS } from './llm.js';
 
 const rid = () => Math.random().toString(36).slice(2, 10);
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
 const shuffle = (a) => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 
-function withTimeout(p, ms) {
-  return Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
-}
 
 export class Room {
   constructor(ctx, env) {
@@ -42,7 +36,7 @@ export class Room {
         code: body.code, scriptId: s.id, humans: Math.max(1, Math.min(s.players, body.humans | 0 || 1)),
         fast: !!body.fast, createdAt: Date.now(), phase: 'lobby', phaseStartedAt: Date.now(), phaseEndsAt: 0,
         players: [], messages: [], pms: [], clues: {}, votes: {}, introOrder: [], introIdx: 0,
-        llm: { msToken: '', msModel: '' }, aiStats: {}, aiChain: 0, lastPublicAt: Date.now(), nudged: {}, result: null,
+        llm: { provider: 'bailian', key: '', model: '', region: '' }, aiStats: {}, aiChain: 0, lastPublicAt: Date.now(), nudged: {}, result: null,
         aiSearchDone: {}
       };
       this.save(true);
@@ -56,7 +50,7 @@ export class Room {
     if (url.pathname === '/debug') {
       // test-only: returns prompts sent to AI players (requires DEBUG_KEY)
       if (!this.env.DEBUG_KEY || url.searchParams.get('key') !== this.env.DEBUG_KEY) return new Response('forbidden', { status: 403 });
-      return Response.json({ phase: this.st && this.st.phase, prompts: this.debugPrompts, players: this.st && this.st.players.map(p => ({ seat: p.seat, isAI: p.isAI, charId: p.charId })) });
+      return Response.json({ phase: this.st && this.st.phase, lastLLM: this.lastLLM || null, prompts: this.debugPrompts, players: this.st && this.st.players.map(p => ({ seat: p.seat, isAI: p.isAI, charId: p.charId })) });
     }
     if (req.headers.get('Upgrade') !== 'websocket') return new Response('expected websocket', { status: 426 });
     if (!this.st) return new Response('room not found', { status: 404 });
@@ -139,8 +133,9 @@ export class Room {
       clues, locations,
       intro: st.phase === 'intro' ? { order: st.introOrder, idx: st.introIdx } : null,
       typing: [...this.typing.entries()].filter(([sx, sc]) => sc === 'public' || sc === `pm:${seat}`).map(([sx]) => sx),
-      model: st.llm.msToken ? (st.llm.msModel || MS_DEFAULT_MODEL) + '（魔搭）' : 'Workers AI · ' + CF_MODELS[0].split('/').pop(),
-      hasCustomModel: !!st.llm.msToken,
+      model: modelLabel(this.env, this.roomLLM()),
+      llmProvider: this.roomLLM().provider,
+      hasCustomModel: !!this.roomLLM().key,
       drawPool: st.phase === 'draw' ? s.characters.filter(c => !st.players.some(p => p.charId === c.id)).length : null,
       result: st.phase === 'reveal' ? st.result : null
     };
@@ -181,9 +176,16 @@ export class Room {
     switch (msg.t) {
       case 'setModel': {
         if (!me.isHost || st.phase !== 'lobby') return;
-        st.llm.msToken = String(msg.token || '').trim().slice(0, 200);
-        st.llm.msModel = String(msg.model || '').trim().slice(0, 100);
-        this.sys(st.llm.msToken ? '房主已设置魔搭模型（密钥仅保存在服务器）' : '已恢复默认模型');
+        const provider = PROVIDERS.includes(msg.provider) ? msg.provider : 'bailian';
+        const key = provider === 'workers-ai' ? '' : String(msg.token || '').trim().slice(0, 200);
+        const model = provider === 'workers-ai' ? '' : String(msg.model || '').trim().replace(/[^\w.\-\/:]/g, '').slice(0, 100);
+        const region = provider === 'bailian' && BAILIAN_REGIONS[msg.region] ? msg.region : '';
+        st.llm = { provider, key, model, region };
+        const label = PROVIDER_LABEL[provider];
+        if (provider === 'workers-ai') this.sys('房主已切换为 Workers AI 内置模型');
+        else if (key) this.sys(`房主已设置自己的${label}密钥${model ? '和模型' : ''}（密钥仅保存在服务器，不会发给任何玩家）`);
+        else if (provider === 'bailian') this.sys(`已使用${label}${model ? '（自定义模型）' : '（服务器默认）'}${resolveRemote(this.env, st.llm) ? '' : '，但服务器尚未配置百炼密钥，暂由 Workers AI 代答'}`);
+        else this.sys(`${label}需要令牌，未填写则由 Workers AI 代答`);
         return;
       }
       case 'start': {
@@ -599,7 +601,7 @@ export class Room {
     this.setTyping(-1, 'public');
     const prompt = buildDMPrompt(this.script, this.st, job.q || '有什么需要注意的？', asker);
     let text = '';
-    try { text = await this.llm(prompt, 200); } catch (e) {}
+    try { text = await this.llm(prompt, 200, 'dm'); } catch (e) {}
     this.setTyping(-1, null);
     text = cleanLLM(text, 140, '主持人') || '我只能告诉你流程和规则，真相要靠你们自己找出来。';
     this.dm(`@${asker} ${text}`);
@@ -611,36 +613,17 @@ export class Room {
   }
 
   // ---------- LLM ----------
-  async llm({ system, user }, maxTokens = 200) {
-    const messages = [{ role: 'system', content: system }, { role: 'user', content: user }];
-    const st = this.st;
-    if (st.llm.msToken) {
-      try {
-        const r = await withTimeout(fetch(MS_BASE, {
-          method: 'POST',
-          headers: { 'Authorization': 'Bearer ' + st.llm.msToken, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ model: st.llm.msModel || MS_DEFAULT_MODEL, messages, max_tokens: maxTokens, temperature: 0.8, stream: false, enable_thinking: false })
-        }), 30000);
-        if (r.ok) {
-          const j = await r.json();
-          const t = j.choices?.[0]?.message?.content;
-          if (t) return t;
-        } else console.log('modelscope http', r.status);
-      } catch (e) { console.log('modelscope err', e.message); }
-    }
-    let lastErr;
-    for (const model of CF_MODELS) {
-      for (let attempt = 0; attempt < 2; attempt++) {
-        try {
-          const res = await withTimeout(this.env.AI.run(model, { messages, max_tokens: maxTokens + 60, temperature: 0.8, chat_template_kwargs: { enable_thinking: false } }), 30000);
-          const t = res?.response ?? res?.choices?.[0]?.message?.content ?? res?.result?.response;
-          const out = typeof t === 'string' ? t : JSON.stringify(t || '');
-          if (cleanLLM(out)) return out;
-          lastErr = new Error('empty');
-        } catch (e) { lastErr = e; console.log('cf ai err', model, e.message); }
-      }
-    }
-    throw lastErr || new Error('llm failed');
+  // Room LLM settings, migrating rooms created before the provider switch (old ModelScope fields).
+  roomLLM() {
+    const l = this.st.llm || {};
+    if (l.provider === undefined) return { provider: l.msToken ? 'modelscope' : 'bailian', key: l.msToken || '', model: l.msModel || '', region: '' };
+    return l;
+  }
+
+  async llm({ system, user }, maxTokens = 200, role = 'player') {
+    const r = await generate({ env: this.env, roomLLM: this.roomLLM(), role, system, user, maxTokens });
+    this.lastLLM = { provider: r.provider, model: r.model, role, at: Date.now() };
+    return r.text;
   }
 
   // ---------- ticker ----------

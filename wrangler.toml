@@ -3,6 +3,8 @@ main = "src/index.js"
 compatibility_date = "2025-09-01"
 account_id = "e08d912b4e58b8f95e6bb057a76420de"
 workers_dev = true
+# keep plain-text vars set in the dashboard (DASHSCOPE_BASE_URL, BAILIAN_*_MODEL) across deploys
+keep_vars = true
 
 [[rules]]
 type = "Text"

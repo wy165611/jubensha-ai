@@ -140,6 +140,7 @@ function renderLobby() {
   $('#lobby-premise').textContent = s.premise;
   $('#lobby-code').textContent = S.code;
   $('#lobby-model').textContent = 'AI 模型：' + S.model;
+  if (S.llmProvider && document.activeElement !== $('#llm-provider') && $('#llm-provider').value !== S.llmProvider && !$('#llm-provider').dataset.touched) { $('#llm-provider').value = S.llmProvider; syncLLMForm(); }
   const humans = S.players.filter(p => !p.isAI);
   $('#join-form').classList.toggle('hidden', !!S.me || humans.length >= S.humans);
   let html = '';
@@ -160,7 +161,18 @@ function renderLobby() {
 $('#nick-btn').onclick = () => { const n = $('#nick').value.trim(); if (!n) return toast('请输入昵称'); send({ t: 'join', nick: n }); };
 $('#nick').addEventListener('keydown', e => { if (e.key === 'Enter') $('#nick-btn').click(); });
 $('#start-btn').onclick = () => send({ t: 'start' });
-$('#ms-save').onclick = () => { send({ t: 'setModel', token: $('#ms-token').value, model: $('#ms-model').value }); $('#ms-token').value = ''; toast('已保存（令牌不会显示给其他人）'); };
+const LLM_HINT = {
+  bailian: ['百炼 API Key：sk-xxxxxxxx（可留空，用服务器密钥）', '模型 ID（可留空：玩家 qwen3.8-flash / 主持人 qwen3.7-plus）'],
+  modelscope: ['魔搭令牌：ms-xxxxxxxx', '模型 ID（默认 Qwen/Qwen3-235B-A22B-Instruct-2507）'],
+};
+function syncLLMForm() {
+  const pv = $('#llm-provider').value, h = LLM_HINT[pv];
+  $('#llm-region').classList.toggle('hidden', pv !== 'bailian');
+  $('#ms-token').classList.toggle('hidden', !h); $('#ms-model').classList.toggle('hidden', !h);
+  if (h) { $('#ms-token').placeholder = h[0]; $('#ms-model').placeholder = h[1]; }
+}
+$('#llm-provider').onchange = () => { $('#llm-provider').dataset.touched = '1'; syncLLMForm(); }; syncLLMForm();
+$('#ms-save').onclick = () => { send({ t: 'setModel', provider: $('#llm-provider').value, region: $('#llm-region').value, token: $('#ms-token').value, model: $('#ms-model').value }); $('#ms-token').value = ''; delete $('#llm-provider').dataset.touched; toast('已保存（密钥不会显示给任何人）'); };
 const inviteUrl = () => location.origin + '/?room=' + code;
 $('#copy-link').onclick = async () => { try { await navigator.clipboard.writeText(inviteUrl()); toast('邀请链接已复制'); } catch { prompt('复制链接', inviteUrl()); } };
 $('#share-link').onclick = () => { if (navigator.share) navigator.share({ title: 'AI 剧本杀 · ' + S.script.title, text: '来和我一起玩剧本杀，房间号 ' + code, url: inviteUrl() }).catch(() => {}); else $('#copy-link').click(); };
