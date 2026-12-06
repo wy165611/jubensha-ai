@@ -363,8 +363,8 @@
   {
    "id": "char_1",
    "name": "何青",
-   "gender": "",
-   "age": "",
+   "gender": "男",
+   "age": "50",
    "card": "衡园的老园丁",
    "isMurderer": false,
    "intro": "我是何青，衡园的老园丁。",
@@ -385,8 +385,8 @@
   {
    "id": "char_2",
    "name": "梁若",
-   "gender": "",
-   "age": "",
+   "gender": "女",
+   "age": "30",
    "card": "植物馆的募款代表",
    "isMurderer": false,
    "intro": "我是梁若，植物馆的募款代表。",
@@ -407,8 +407,8 @@
   {
    "id": "char_3",
    "name": "吕秋",
-   "gender": "",
-   "age": "",
+   "gender": "女",
+   "age": "28",
    "card": "替植物馆制作展板的画师",
    "isMurderer": true,
    "intro": "我是吕秋，替植物馆制作展板的画师。",
@@ -429,8 +429,8 @@
   {
    "id": "char_4",
    "name": "徐宁",
-   "gender": "",
-   "age": "",
+   "gender": "男",
+   "age": "22",
    "card": "植物馆的照相助理",
    "isMurderer": false,
    "intro": "我是徐宁，植物馆的照相助理。",

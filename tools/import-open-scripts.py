@@ -379,6 +379,10 @@ def rk_flow(T):
     ]
 
 
+# gender/age per Rookiecoder character: from the 外貌 line where the script gives it, else assigned by name/role
+RK_GENDER = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'rk-gender.json'), encoding='utf-8'))
+
+
 def rk(path):
     d = json.load(open(path, encoding='utf-8'))
     a, meta = d['archive'], d['metadata']
@@ -392,7 +396,8 @@ def rk(path):
             if not v: continue
             if isinstance(v, list): v = '\n'.join('- ' + x for x in v)
             parts.append(f'## {lab}\n\n{v}')
-        chars.append({'id': c['id'], 'name': c['name'], 'gender': '', 'age': '', 'card': c['public_identity'], 'isMurderer': bool(c.get('is_killer')),
+        gx = RK_GENDER.get(c['name'], ['', ''])
+        chars.append({'id': c['id'], 'name': c['name'], 'gender': gx[0], 'age': gx[1], 'card': c['public_identity'], 'isMurderer': bool(c.get('is_killer')),
                       'intro': c.get('public_introduction', ''), 'book': [{'title': '角色资料', 'md': f'# {c["name"]}\n\n' + '\n\n'.join(parts), 'unlock': 1}],
                       'objectives': c.get('objectives', []), 'revealSecret': c.get('self_knowledge', ''), 'dialogueStyle': c.get('dialogue_style', '')})
     names = {c['id']: c['name'] for c in a['characters']}

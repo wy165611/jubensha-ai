@@ -299,8 +299,8 @@
   {
    "id": "char_1",
    "name": "周砚",
-   "gender": "",
-   "age": "",
+   "gender": "男",
+   "age": "35",
    "card": "报馆校样员",
    "isMurderer": true,
    "intro": "大家好，我是周砚，报馆校样员。",
@@ -321,8 +321,8 @@
   {
    "id": "char_2",
    "name": "沈禾",
-   "gender": "",
-   "age": "",
+   "gender": "女",
+   "age": "26",
    "card": "报馆电传员",
    "isMurderer": false,
    "intro": "大家好，我是沈禾，报馆电传员。",
@@ -343,8 +343,8 @@
   {
    "id": "char_3",
    "name": "吴满",
-   "gender": "",
-   "age": "",
+   "gender": "男",
+   "age": "22",
    "card": "夜班送报员",
    "isMurderer": false,
    "intro": "大家好，我是吴满，夜班送报员。",
