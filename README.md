@@ -57,6 +57,18 @@ npx wrangler secret put DASHSCOPE_API_KEY     # 粘贴百炼 API Key（sk-…）
 | `DASHSCOPE_BASE_URL` | `https://dashscope.aliyuncs.com/compatible-mode/v1` | 北京地域。API Key 与地域绑定：新加坡用 `https://dashscope-intl.aliyuncs.com/compatible-mode/v1`；也可用业务空间专属域名 `https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/compatible-mode/v1` |
 | `BAILIAN_PLAYER_MODEL` | `qwen3.8-flash` | AI 玩家模型 |
 | `BAILIAN_DM_MODEL` | `qwen3.7-plus` | 主持人模型 |
+| `BAILIAN_TTS_MODEL` | `qwen3-tts-flash` | 语音合成模型 |
+
+### 语音（TTS）
+
+AI 玩家和主持人的发言会被读出来（`src/tts.js`）。文字照常立即出现，语音随后按顺序排队播放，不重叠；正在朗读的那条消息会高亮、喇叭图标跳动。队列只在浏览器端，服务器的计时和 AI 发言不受影响，朗读时照样可以打字。
+
+- **百炼（配置了 `DASHSCOPE_API_KEY` 时）**：`POST /api/tts {code, id}` 只接受该房间里真实出现过的 AI 玩家/主持人公开消息（真人发言、私下提示、系统消息一律拒绝），音色由服务器决定，所以它不是开放的 TTS 代理。服务器先去掉 Markdown，按句切成 ≤500 字的段（接口上限 600 字），每条消息最多读 2400 字，每个房间新合成上限 6 万字。结果按 `model+voice+text` 的 SHA-256 存进 Cache API，重播和其他房间的相同文字不再计费。模型是 `qwen3-tts-flash`（非实时 HTTP 接口，北京地域；`DASHSCOPE_BASE_URL` 指向新加坡时自动改用国际站）。
+- **浏览器语音（没有密钥或百炼调用失败时）**：用 Web Speech API（`speechSynthesis`，zh-CN），每个角色有不同的音高和语速，按性别挑可用的中文音色。免费，但音质取决于系统（Edge 和 Safari 的中文音色较好）。
+- **音色分配**：每本剧本按角色的性别、年龄确定性地分配一个普通话系统音色（同一本剧本在任何房间都一样），同桌不重复；主持人固定用 Neil（阿闻，新闻主播式的平稳声线）。剧本没写性别时，只根据公开身份里的字眼推断（如“侄女”），推不出时性别会随机分配。
+- **前端**：顶栏 🔊 开关（默认开，记在 localStorage），⏭ 跳过当前一条（双击：清空队列），每条 AI/主持人消息旁的 🔈 可重播。浏览器的自动播放限制：第一次点击页面后才开始出声。
+- `/api/health` 的 `tts.provider` 是 `bailian` 或 `browser`。
+- 费用：qwen3-tts-flash 0.8 元/万字符，新用户 1 万字符 90 天免费（阿里云百炼定价页）。
 
 - **AI 隐私**（`src/game.js` → `buildAIPrompt`）：每次 AI 发言都是一次独立调用，提示词只包含：公开背景与角色卡、**该角色自己**已解锁的剧本（长本整本放入）、自己的秘密/目标、自己搜到的线索与已公开线索、公聊记录、以及**与自己有关**的私聊。DM 提示词只含公开信息和 NPC 口径，不知道真相。真相、凶手、复盘材料只在服务端，复盘阶段才下发。`npm test` 逐句检查每个 AI 提示词、每个座位在每个阶段收到的客户端状态里，都没有其他角色的剧本、真相或他人的私有线索。
 - **长提示词回退**：百炼长上下文模型直接吃整本角色本；提示词超过 14000 字而回退到 Workers AI 时，改发精简版（角色本按小节节选、旧线索截短），不会因上下文超限报错。

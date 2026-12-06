@@ -1,5 +1,14 @@
 # NOTES · 开发记录
 
+## 2026-12-06 语音（TTS）
+
+- 新增 `src/tts.js`：音色分配 `assignVoices`、`stripMarkdown`、`splitText`/`speechChunks`、`synthesize`（百炼 qwen3-tts-flash 非实时 HTTP，`output.audio.url` 是 24 小时有效的 wav 地址）。
+- `POST /api/tts {code, id}`：Worker 先问房间 DO（`/tts?id=`）这条消息是不是 AI/主持人的公开发言，再按句合成；Cache API 键为 `sha256(model|voice|text)`，命中时返回 `/api/tts/a/<hash>.wav`，未命中时返回 OSS 地址（改成 https）并在后台写入缓存。没有密钥时返回 200 `{ok:false, provider:'browser', reason:'no_key'}`；上游失败返回 502 `{reason:'tts_failed'}`；房间额度用完 429。密钥只出现在请求头，日志只记状态码/错误码。
+- 房间额度按消息计：每条消息第一次被请求时扣字数（`st.ttsChars`，上限 6 万字），同一条重播、多个玩家各自请求都不重复扣。
+- 前端：文字立即显示（没有做逐字显示，按用户最终要求），语音随后排队；正在读的消息加 `.speaking` 高亮。只读本人看得到的 AI 公开发言和主持人公开发言；不读真人自己的话、私下提示、私聊、系统消息；进房/重连时不补读旧消息（只补最近 8 秒）。
+- 浏览器回退：Chrome 会截断长句，所以按句分段依次 `speak()`。
+- 已知不足：Rookiecoder 六案没有性别字段，音色性别多为随机；Cache API 在 workers.dev 上是否生效未实测（Cloudflare 文档 2025 年已删去 workers.dev 限制）；百炼路径未用真实密钥实测。
+
 ## 2026-12-05 导入 8 本开源剧本（schema 2）
 
 ### 做了什么

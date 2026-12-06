@@ -291,11 +291,11 @@ function renderScript() {
 
 function msgHtml(m) {
   if (m.kind === 'system') return `<div class="sysmsg">— ${esc(m.text)} —</div>`;
-  if (m.kind === 'dm') return `<div class="msg dmsg"><div class="dm-note md">${md(m.text)}</div></div>`;
+  if (m.kind === 'dm') return `<div class="msg dmsg" data-mid="${esc(m.id)}"><div class="dm-note md">${sayBtn(m)}${md(m.text)}</div></div>`;
   if (m.kind === 'private') return `<div class="msg dmsg"><div class="dm-note private">${esc(m.text)}</div></div>`;
   const p = playerBySeat(m.from); const mine = S.me && m.from === S.me.seat;
   const nm = p ? p.name : '?';
-  return `<div class="msg ${mine ? 'mine' : ''}">${avatar(nm, { size: 'sm', ai: p && p.isAI })}<div class="body"><div class="who">${esc(nm)}${p && !p.isAI && p.charId ? `<small>${esc(p.nick)}</small>` : ''}</div><div class="bubble">${esc(m.text)}</div></div></div>`;
+  return `<div class="msg ${mine ? 'mine' : ''}" data-mid="${esc(m.id || '')}">${avatar(nm, { size: 'sm', ai: p && p.isAI })}<div class="body"><div class="who">${esc(nm)}${speakable(m) ? sayBtn(m) : ''}${p && !p.isAI && p.charId ? `<small>${esc(p.nick)}</small>` : ''}</div><div class="bubble">${esc(m.text)}</div></div></div>`;
 }
 function appendTo(list, items, set, fn) {
   const nearBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 120;
@@ -307,8 +307,142 @@ function renderChat() {
   const list = $('#chat-list');
   if (!S.messages.length && !list.childElementCount) list.innerHTML = '<div class="empty-state">公聊尚未开始</div>';
   if (S.messages.length && list.querySelector('.empty-state')) list.innerHTML = '';
+  const fresh = S.messages.filter(m => !renderedChat.has(m.id));
   appendTo(list, S.messages, renderedChat, msgHtml);
+  // speak what arrives while we watch (plus the last few seconds on entry), never the old backlog on (re)connect
+  const nowS = Date.now() + clockSkew;
+  for (const m of fresh) if (speakable(m) && (chatPrimed || nowS - m.ts < 8000)) Voice.enqueue(m);
+  chatPrimed = true;
+  Voice.mark();
 }
+// ---------- voice (TTS) ----------
+// Display-only queue: text shows at once; voice follows in order, one at a time. Nothing here gates game logic.
+let chatPrimed = false;
+function speakable(m) {
+  if (!m || !m.id || m.pm) return false;
+  if (m.kind === 'dm') return true;
+  if (m.kind !== 'public') return false;           // never system notes or private DM hints
+  const p = playerBySeat(m.from);
+  return !!(p && p.isAI && !(S.me && m.from === S.me.seat));
+}
+function sayBtn(m) { return `<button class="say" data-say="${esc(m.id)}" title="播放语音" aria-label="播放语音">🔈</button>`; }
+const Voice = (() => {
+  let on = localStorage.getItem('jbs:tts') !== 'off';
+  let queue = [], cur = null, audio = null, unlocked = false, gen = 0;
+  const mdPlain = (t) => String(t || '').replace(/```[\s\S]*?```/g, ' ').replace(/!\[[^\]]*\]\([^)]*\)/g, '').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/^\s*\|?[\s\-:|]+\|[\s\-:|]*$/gm, '').replace(/^\s{0,3}#{1,6}\s+(.*)$/gm, '$1。').replace(/^\s*>\s?/gm, '').replace(/^\s*([-*+]|\d+[.、)])\s+/gm, '')
+    .replace(/(\*\*|__)(.+?)\1/g, '$2').replace(/[#*`>|_~]/g, ' ').replace(/\s+/g, ' ').trim();
+  const profile = (m) => {
+    const V = (S && S.voices) || {};
+    if (m.kind === 'dm') return V.dm || { voice: 'Neil', browser: { pitch: 1, rate: 1, gender: 'm' } };
+    const p = playerBySeat(m.from); return (p && V[p.charId]) || { browser: { pitch: 1, rate: 1, gender: '' } };
+  };
+  const ui = () => {
+    const t = $('#tts-toggle'), k = $('#tts-skip');
+    if (t) { t.textContent = on ? '🔊' : '🔇'; t.classList.toggle('off', !on); t.title = on ? '语音播报：开（点击关闭）' : '语音播报：关（点击开启）'; }
+    if (k) k.classList.toggle('hidden', !cur);
+  };
+  function mark() {
+    $$('.msg.speaking').forEach(el => { if (!cur || el.dataset.mid !== cur.id) el.classList.remove('speaking'); });
+    if (cur) $$(`.msg[data-mid="${CSS.escape(cur.id)}"]`).forEach(el => el.classList.add('speaking'));
+    ui();
+  }
+  function unlock() {
+    if (unlocked) return; unlocked = true;
+    try { const a = new Audio('data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA='); a.play().catch(() => {}); } catch {}
+    try { if (window.speechSynthesis) { const u = new SpeechSynthesisUtterance(''); speechSynthesis.speak(u); } } catch {}
+    if (!cur) next();
+  }
+  function enqueue(m, front) {
+    if (!on && !front) return;
+    if (front) { queue = queue.filter(x => x.id !== m.id); queue.unshift(m); stopCurrent(); next(); return; }
+    if (queue.length > 12) queue.shift();      // don't fall far behind a fast table
+    queue.push(m); if (!cur) next();
+  }
+  function stopCurrent() {
+    gen++;
+    if (audio) { try { audio.pause(); audio.src = ''; } catch {} audio = null; }
+    try { window.speechSynthesis && speechSynthesis.cancel(); } catch {}
+    cur = null; mark();
+  }
+  function stopAll() { queue = []; stopCurrent(); }
+  function next() {
+    if (cur || !queue.length) return;
+    if (!unlocked) { ui(); return; }          // wait for the first click (autoplay rules)
+    cur = queue.shift(); mark();
+    const my = ++gen, m = cur;
+    const done = () => { if (my !== gen) return; cur = null; mark(); setTimeout(next, 250); };
+    play(m, my).then(done, done);
+  }
+  async function play(m, my) {
+    const prof = profile(m);
+    if (S && S.tts === 'bailian') {
+      try {
+        const r = await fetch('/api/tts', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code, id: m.id }) }).then(x => x.json());
+        if (my !== gen) return;
+        if (r.ok && r.parts && r.parts.length) {
+          for (const src of r.parts) { if (my !== gen) return; await playUrl(src, my); }
+          return;
+        }
+      } catch (e) { if (my !== gen) return; }
+    }
+    if (my !== gen) return;
+    await speakBrowser(mdPlain(m.text), prof.browser || {}, my);
+  }
+  function playUrl(src, my) {
+    return new Promise((res, rej) => {
+      audio = new Audio(src);
+      audio.onended = () => res(); audio.onerror = () => rej(new Error('audio'));
+      audio.play().catch(rej);
+    });
+  }
+  let zhVoices = [];
+  const loadVoices = () => { try { zhVoices = speechSynthesis.getVoices().filter(v => /^zh(-|_)?(CN|Hans)?/i.test(v.lang) && !/HK|TW|yue/i.test(v.lang)); } catch {} };
+  if (window.speechSynthesis) { loadVoices(); speechSynthesis.onvoiceschanged = loadVoices; }
+  function pickVoice(b) {
+    if (!zhVoices.length) return null;
+    const fem = /(female|xiaoxiao|xiaoyi|tingting|meijia|huihui|yaoyao|xiaohan|xiaomo|女)/i, mal = /(male|yunxi|yunyang|yunjian|kangkang|男)/i;
+    const pool = b.gender === 'f' ? zhVoices.filter(v => fem.test(v.name) && !/\bmale/i.test(v.name.replace(/female/i, '')))
+      : b.gender === 'm' ? zhVoices.filter(v => mal.test(v.name) && !/female/i.test(v.name)) : [];
+    const list = pool.length ? pool : zhVoices;
+    return list[Math.floor((b.pitch * 100 + b.rate * 10)) % list.length];
+  }
+  function speakBrowser(text, b, my) {
+    return new Promise((res) => {
+      if (!window.speechSynthesis || !window.SpeechSynthesisUtterance || !text) return res();
+      // Chrome cuts long utterances: speak sentence-sized pieces in sequence
+      const parts = text.match(/[^。！？!?；;\n]{1,160}[。！？!?；;]*/g) || [text];
+      let i = 0;
+      const step = () => {
+        if (my !== gen || i >= parts.length) return res();
+        try {
+          const u = new SpeechSynthesisUtterance(parts[i++]);
+          u.lang = 'zh-CN'; u.pitch = b.pitch || 1; u.rate = b.rate || 1;
+          try { const v = pickVoice(b); if (v) u.voice = v; } catch {}
+          // watchdog: some browsers occasionally never fire onend; don't let the queue stall
+          let fired = false; const fire = (fn) => () => { if (fired) return; fired = true; clearTimeout(wd); fn(); };
+          const wd = setTimeout(fire(step), 3000 + [...u.text].length * 400 / (u.rate || 1));
+          u.onend = fire(step); u.onerror = fire(res);
+          speechSynthesis.speak(u);
+        } catch (e) { res(); }
+      };
+      step();
+    });
+  }
+  function setOn(v) { on = v; localStorage.setItem('jbs:tts', v ? 'on' : 'off'); if (!v) stopAll(); ui(); }
+  return { enqueue, mark, unlock, stopAll, skip: () => { stopCurrent(); setTimeout(next, 50); }, toggle: () => setOn(!on), replay: (m) => { unlock(); enqueue(m, true); }, ui };
+})();
+document.addEventListener('pointerdown', () => Voice.unlock(), { capture: true });
+document.addEventListener('keydown', () => Voice.unlock(), { capture: true });
+$('#tts-toggle').onclick = () => Voice.toggle();
+$('#tts-skip').onclick = () => Voice.skip();
+$('#tts-skip').ondblclick = () => Voice.stopAll();
+$('#chat-list').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-say]'); if (!b || !S) return;
+  const m = S.messages.find(x => x.id === b.dataset.say); if (m) Voice.replay(m);
+});
+Voice.ui();
+
 function renderPm() {
   const others = S.players.filter(p => p.charId && (!S.me || p.seat !== S.me.seat));
   if (pmWith == null) {
@@ -326,7 +460,7 @@ function renderPm() {
     $('#pm-title').innerHTML = `${esc(p.name)} ${p.isAI ? '<span class="pill">AI</span>' : `<span class="pill">${esc(p.nick)}</span>`}`;
     const th = S.pms.filter(m => m.a === Math.min(pmWith, S.me.seat) && m.b === Math.max(pmWith, S.me.seat));
     seenPm[pmWith] = th.filter(m => m.from !== S.me.seat).length;
-    appendTo($('#pm-msgs'), th.map(m => ({ ...m, kind: 'public' })), renderedPm, msgHtml);
+    appendTo($('#pm-msgs'), th.map(m => ({ ...m, kind: 'public', pm: true })), renderedPm, msgHtml);
     if (!th.length && !$('#pm-msgs').childElementCount) $('#pm-msgs').innerHTML = `<div class="empty-state">和 ${esc(p.name)} 的私聊<br>只有你们两人能看到</div>`;
   }
 }

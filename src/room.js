@@ -3,6 +3,9 @@ import {
   publicCard, actsUnlocked, roundOf, allClues, clueById, locName, clueUnlocked, voteCandidates,
   buildAIPrompt, buildDMPrompt, buildVotePrompt, parseVoteReply, cleanLLM, pageOrderOf
 } from './game.js';
+import { assignVoices, ttsInfo, DM_VOICE, TTS_MSG_CAP, TTS_ROOM_BUDGET } from './tts.js';
+const voiceCache = new Map();
+const voicesFor = (s) => { if (!voiceCache.has(s.id)) voiceCache.set(s.id, assignVoices(s)); return voiceCache.get(s.id); };
 import { generate, modelLabel, resolveRemote, PROVIDERS, PROVIDER_LABEL, BAILIAN_REGIONS } from './llm.js';
 
 // Workers AI (the fallback) gets a condensed prompt once a prompt grows past this many characters.
@@ -56,6 +59,25 @@ export class Room {
       // test-only: returns prompts sent to AI players (requires DEBUG_KEY)
       if (!this.env.DEBUG_KEY || url.searchParams.get('key') !== this.env.DEBUG_KEY) return new Response('forbidden', { status: 403 });
       return Response.json({ phase: this.st && this.st.phase, lastLLM: this.lastLLM || null, prompts: this.debugPrompts, players: this.st && this.st.players.map(p => ({ seat: p.seat, isAI: p.isAI, charId: p.charId })) });
+    }
+    if (url.pathname === '/tts') {
+      // Only text that actually appeared in this room, spoken by an AI seat or the DM, can be voiced.
+      if (!this.st) return Response.json({ ok: false, reason: 'no_room' }, { status: 404 });
+      const id = url.searchParams.get('id') || '';
+      const m = this.st.messages.find(x => x.id === id);
+      if (!m) return Response.json({ ok: false, reason: 'no_message' }, { status: 404 });
+      const p = m.kind === 'public' ? this.player(m.from) : null;
+      const speakable = m.kind === 'dm' || (p && p.isAI);
+      if (!speakable) return Response.json({ ok: false, reason: 'not_speakable' }, { status: 403 });
+      const voices = voicesFor(this.script);
+      const v = m.kind === 'dm' ? voices.dm : voices[p.charId];
+      this.ttsSeen = this.ttsSeen || new Set();
+      if (!this.ttsSeen.has(id)) {
+        const cost = Math.min([...String(m.text)].length, TTS_MSG_CAP);
+        if ((this.st.ttsChars || 0) + cost > TTS_ROOM_BUDGET) return Response.json({ ok: false, reason: 'budget' }, { status: 429 });
+        this.ttsSeen.add(id); this.st.ttsChars = (this.st.ttsChars || 0) + cost; this.save();
+      }
+      return Response.json({ ok: true, text: m.text, voice: (v && v.voice) || DM_VOICE });
     }
     if (req.headers.get('Upgrade') !== 'websocket') return new Response('expected websocket', { status: 426 });
     if (!this.st) return new Response('room not found', { status: 404 });
@@ -146,6 +168,7 @@ export class Room {
       intro: this.kind() === 'intro' ? { order: st.introOrder, idx: st.introIdx } : null,
       typing: [...this.typing.entries()].filter(([sx, sc]) => sc === 'public' || sc === `pm:${seat}`).map(([sx]) => sx),
       model: modelLabel(this.env, this.roomLLM()),
+      voices: voicesFor(s), tts: ttsInfo(this.env).provider,
       llmProvider: this.roomLLM().provider,
       hasCustomModel: !!this.roomLLM().key,
       drawPool: st.phase === 'draw' ? s.characters.filter(c => !st.players.some(p => p.charId === c.id)).length : null,

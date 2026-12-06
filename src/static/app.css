@@ -388,3 +388,12 @@ details.scroll.doc:not([open]) summary .orn:after{content:" · 点开阅读"}
 .dm-note.md h3,.dm-note.md h4,.dm-note.md h5{font-size:15px;margin:.2em 0 .3em;color:var(--gold2)}
 .dm-note.md blockquote{border-left-color:var(--gold);background:rgba(255,255,255,.04)}
 .vote-status{padding:0 4px}
+
+/* voice (TTS) */
+.say{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;margin-left:6px;padding:0;border:1px solid var(--line);border-radius:50%;background:transparent;color:var(--gold2);font-size:12px;cursor:pointer;vertical-align:middle;opacity:.55;transition:opacity .2s}
+.say:hover{opacity:1}
+.dmsg .say{position:absolute;top:8px;right:8px;margin:0}
+.msg.speaking .bubble,.msg.speaking .dm-note{border-color:var(--gold);box-shadow:0 0 0 1px var(--gold),0 0 18px var(--glow,rgba(210,173,102,.3))}
+.msg.speaking .say{opacity:1;animation:sayPulse 1s ease-in-out infinite}
+@keyframes sayPulse{0%,100%{transform:scale(1)}50%{transform:scale(1.18)}}
+#tts-toggle.off{opacity:.5}
